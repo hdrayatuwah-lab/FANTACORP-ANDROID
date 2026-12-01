@@ -1,0 +1,60 @@
+name: Build FANTACORP Android V8
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'FANTACORP_ANDROID_V8_SOURCE.zip'
+      - '.github/workflows/fantacorp-v8.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract V8 source
+        run: |
+          test -s FANTACORP_ANDROID_V8_SOURCE.zip
+          mkdir -p source
+          unzip -q FANTACORP_ANDROID_V8_SOURCE.zip -d source
+          test -f source/FANTACORP_ANDROID_V8/app/build.gradle
+          test -f source/FANTACORP_ANDROID_V8/app/src/main/assets/index.html
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.9'
+      - name: Check JavaScript syntax and HTML identifiers
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, collections
+          p=Path('source/FANTACORP_ANDROID_V8/app/src/main/assets/index.html')
+          s=p.read_text()
+          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
+          for i,x in enumerate(scripts): Path(f'/tmp/v8-{i}.js').write_text(x)
+          ids=re.findall(r'\bid=["\']([^"\']+)',s)
+          d=[x for x,n in collections.Counter(ids).items() if n>1]
+          if d: raise SystemExit('Duplicate HTML IDs: '+', '.join(d))
+          PY
+          for f in /tmp/v8-*.js; do node --check "$f"; done
+      - name: Build APK
+        working-directory: source/FANTACORP_ANDROID_V8
+        run: gradle --no-daemon --stacktrace assembleDebug
+      - name: Verify APK identity
+        run: |
+          APK='source/FANTACORP_ANDROID_V8/app/build/outputs/apk/debug/app-debug.apk'
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.fantasi.intelligence.v7revisi' versionCode='11' versionName='8.0-supplier-intelligence'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "application-label:'FANTACORP V8'"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FANTACORP-ANDROID-V8-APK
+          path: source/FANTACORP_ANDROID_V8/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
