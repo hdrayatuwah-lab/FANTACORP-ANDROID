@@ -1,10 +1,11 @@
-name: Build FANTACORP Android V9.0
+
+name: Build FANTACORP Android V9.3
 on:
   workflow_dispatch:
   push:
     paths:
-      - 'FANTACORP_ANDROID_V9_0_FINAL_SOURCE.zip'
-      - '.github/workflows/fantacorp-v8.yml'
+      - 'FANTACORP_ANDROID_V9_3_FINAL_SOURCE.zip'
+      - '.github/workflows/fantacorp-v9-3.yml'
 permissions:
   contents: read
 jobs:
@@ -12,48 +13,64 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Extract V9.0 final cumulative source
+
+      - name: Extract V9.3 final source
         run: |
-          test -s FANTACORP_ANDROID_V9_0_FINAL_SOURCE.zip
+          test -s FANTACORP_ANDROID_V9_3_FINAL_SOURCE.zip
           mkdir -p source
-          unzip -q FANTACORP_ANDROID_V9_0_FINAL_SOURCE.zip -d source
-          test -f source/FANTACORP_ANDROID_V9_0/app/build.gradle
-          test -f source/FANTACORP_ANDROID_V9_0/app/src/main/assets/index.html
+          unzip -q FANTACORP_ANDROID_V9_3_FINAL_SOURCE.zip -d source
+          test -f source/FANTACORP_ANDROID_V9_3/app/build.gradle
+          test -f source/FANTACORP_ANDROID_V9_3/app/src/main/assets/index.html
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
+
       - uses: android-actions/setup-android@v4
+
       - name: Install Android SDK
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.9'
-      - name: Check JavaScript syntax and HTML identifiers
+
+      - name: Check JavaScript, HTML IDs and XML
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re, collections
-          p=Path('source/FANTACORP_ANDROID_V9_0/app/src/main/assets/index.html')
+          import re, collections, xml.etree.ElementTree as ET
+          root=Path('source/FANTACORP_ANDROID_V9_3')
+          p=root/'app/src/main/assets/index.html'
           s=p.read_text()
           scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
-          for i,x in enumerate(scripts): Path(f'/tmp/v90-{i}.js').write_text(x)
-          dup=[x for x,n in collections.Counter(re.findall(r'\bid=["\']([^"\']+)',s)).items() if n>1]
+          if not scripts: raise SystemExit('No inline JavaScript found')
+          for i,x in enumerate(scripts): Path(f'/tmp/v93-{i}.js').write_text(x)
+          ids=re.findall(r'\bid=["\']([^"\']+)',s)
+          dup=[x for x,n in collections.Counter(ids).items() if n>1]
           if dup: raise SystemExit('Duplicate HTML IDs: '+', '.join(dup))
+          ET.parse(root/'app/src/main/AndroidManifest.xml')
+          gradle=(root/'app/build.gradle').read_text()
+          for expected in ["applicationId 'com.fantasi.intelligence.v9_3'",'versionCode 20',"versionName '9.3-owner-findings'"]:
+            if expected not in gradle: raise SystemExit('Missing Android identity: '+expected)
           PY
-          for f in /tmp/v90-*.js; do node --check "$f"; done
+          for f in /tmp/v93-*.js; do node --check "$f"; done
+
       - name: Build APK
-        working-directory: source/FANTACORP_ANDROID_V9_0
+        working-directory: source/FANTACORP_ANDROID_V9_3
         run: gradle --no-daemon --stacktrace assembleDebug
+
       - name: Verify APK identity
         run: |
-          APK='source/FANTACORP_ANDROID_V9_0/app/build/outputs/apk/debug/app-debug.apk'
+          APK='source/FANTACORP_ANDROID_V9_3/app/build/outputs/apk/debug/app-debug.apk'
           test -s "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.fantasi.intelligence.v7revisi' versionCode='17' versionName='9.0-final'"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "application-label:'FANTACORP V9.0'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.fantasi.intelligence.v9_3' versionCode='20' versionName='9.3-owner-findings'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "application-label:'FANTACORP V9.3'"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: FANTACORP-ANDROID-V9.0-APK
-          path: source/FANTACORP_ANDROID_V9_0/app/build/outputs/apk/debug/app-debug.apk
+          name: FANTACORP-ANDROID-V9.3-APK
+          path: source/FANTACORP_ANDROID_V9_3/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
