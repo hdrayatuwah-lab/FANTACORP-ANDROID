@@ -5,7 +5,7 @@ on:
   push:
     paths:
       - 'FANTACORP_ANDROID_V9_3_FINAL_SOURCE.zip'
-      - '.github/workflows/fantacorp-v9-3.yml'
+      - '.github/workflows/fantacorp-v8.yml'
 permissions:
   contents: read
 jobs:
