@@ -1,26 +1,32 @@
 
-name: Build FANTACORP Android V9.3
+name: Build FANTACORP Android V10 AI Experimental
+
 on:
   workflow_dispatch:
   push:
     paths:
-      - 'FANTACORP_ANDROID_V9_3_FINAL_SOURCE.zip'
-      - '.github/workflows/fantacorp-v8.yml'
+      - 'FANTACORP_ANDROID_V10_AI_EXPERIMENTAL_SOURCE.zip'
+      - '.github/workflows/fantacorp-v10-ai.yml'
+
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
 
-      - name: Extract V9.3 final source
+      - name: Extract V10 AI source
         run: |
-          test -s FANTACORP_ANDROID_V9_3_FINAL_SOURCE.zip
+          test -s FANTACORP_ANDROID_V10_AI_EXPERIMENTAL_SOURCE.zip
           mkdir -p source
-          unzip -q FANTACORP_ANDROID_V9_3_FINAL_SOURCE.zip -d source
-          test -f source/FANTACORP_ANDROID_V9_3/app/build.gradle
-          test -f source/FANTACORP_ANDROID_V9_3/app/src/main/assets/index.html
+          unzip -q FANTACORP_ANDROID_V10_AI_EXPERIMENTAL_SOURCE.zip -d source
+          test -f source/FANTACORP_ANDROID_V10_0_AI_EXPERIMENTAL/settings.gradle
+          test -f source/FANTACORP_ANDROID_V10_0_AI_EXPERIMENTAL/build.gradle
+          test -f source/FANTACORP_ANDROID_V10_0_AI_EXPERIMENTAL/app/build.gradle
+          test -f source/FANTACORP_ANDROID_V10_0_AI_EXPERIMENTAL/app/src/main/assets/index.html
 
       - uses: actions/setup-java@v5
         with:
@@ -41,36 +47,58 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import re, collections, xml.etree.ElementTree as ET
-          root=Path('source/FANTACORP_ANDROID_V9_3')
+
+          root=Path('source/FANTACORP_ANDROID_V10_0_AI_EXPERIMENTAL')
           p=root/'app/src/main/assets/index.html'
           s=p.read_text()
+
           scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',s,re.S|re.I)
-          if not scripts: raise SystemExit('No inline JavaScript found')
-          for i,x in enumerate(scripts): Path(f'/tmp/v93-{i}.js').write_text(x)
+          if not scripts:
+              raise SystemExit('No inline JavaScript found')
+
+          for i,x in enumerate(scripts):
+              Path(f'/tmp/v10-{i}.js').write_text(x)
+
           ids=re.findall(r'\bid=["\']([^"\']+)',s)
           dup=[x for x,n in collections.Counter(ids).items() if n>1]
-          if dup: raise SystemExit('Duplicate HTML IDs: '+', '.join(dup))
+          if dup:
+              raise SystemExit('Duplicate HTML IDs: '+', '.join(dup))
+
           ET.parse(root/'app/src/main/AndroidManifest.xml')
+
           gradle=(root/'app/build.gradle').read_text()
-          for expected in ["applicationId 'com.fantasi.intelligence.v9_3'",'versionCode 20',"versionName '9.3-owner-findings'"]:
-            if expected not in gradle: raise SystemExit('Missing Android identity: '+expected)
+          expected=[
+              "applicationId 'com.fantasi.intelligence.v10'",
+              'versionCode 21',
+              "versionName '10.0-ai-experimental'"
+          ]
+          for item in expected:
+              if item not in gradle:
+                  raise SystemExit('Missing Android identity: '+item)
+
+          manifest=(root/'app/src/main/AndroidManifest.xml').read_text()
+          if 'FANTACORP V10 AI EXPERIMENTAL' not in manifest:
+              raise SystemExit('Incorrect app label')
           PY
-          for f in /tmp/v93-*.js; do node --check "$f"; done
+
+          for f in /tmp/v10-*.js; do
+            node --check "$f"
+          done
 
       - name: Build APK
-        working-directory: source/FANTACORP_ANDROID_V9_3
+        working-directory: source/FANTACORP_ANDROID_V10_0_AI_EXPERIMENTAL
         run: gradle --no-daemon --stacktrace assembleDebug
 
       - name: Verify APK identity
         run: |
-          APK='source/FANTACORP_ANDROID_V9_3/app/build/outputs/apk/debug/app-debug.apk'
+          APK='source/FANTACORP_ANDROID_V10_0_AI_EXPERIMENTAL/app/build/outputs/apk/debug/app-debug.apk'
           test -s "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.fantasi.intelligence.v9_3' versionCode='20' versionName='9.3-owner-findings'"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "application-label:'FANTACORP V9.3'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.fantasi.intelligence.v10' versionCode='21' versionName='10.0-ai-experimental'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "application-label:'FANTACORP V10 AI EXPERIMENTAL'"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FANTACORP-ANDROID-V9.3-APK
-          path: source/FANTACORP_ANDROID_V9_3/app/build/outputs/apk/debug/app-debug.apk
+          name: FANTACORP-ANDROID-V10-AI-EXPERIMENTAL
+          path: source/FANTACORP_ANDROID_V10_0_AI_EXPERIMENTAL/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
