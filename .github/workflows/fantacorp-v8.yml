@@ -6,7 +6,7 @@ on:
   push:
     paths:
       - 'FANTACORP_ANDROID_V10_AI_EXPERIMENTAL_SOURCE.zip'
-      - '.github/workflows/fantacorp-v10-ai.yml'
+      - '.github/workflows/fantacorp-v8.yml'
 
 permissions:
   contents: read
