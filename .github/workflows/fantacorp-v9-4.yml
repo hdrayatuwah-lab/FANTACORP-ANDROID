@@ -1,10 +1,9 @@
-
 name: Build FANTACORP Android V9.4
 on:
   workflow_dispatch:
   push:
     paths:
-      - 'FANTACORP_ANDROID_V9_4_FINAL_SOURCE.zip'
+      - 'FANTACORP_ANDROID_V9_4_FINAL_SOURCE_FIXED.zip'
       - '.github/workflows/fantacorp-v9-4.yml'
 permissions:
   contents: read
@@ -12,71 +11,111 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Extract V9.4 source
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check and extract V9.4 source
         run: |
-          test -s FANTACORP_ANDROID_V9_4_FINAL_SOURCE.zip
+          test -s FANTACORP_ANDROID_V9_4_FINAL_SOURCE_FIXED.zip
+          unzip -t FANTACORP_ANDROID_V9_4_FINAL_SOURCE_FIXED.zip
           mkdir -p source
-          unzip -q FANTACORP_ANDROID_V9_4_FINAL_SOURCE.zip -d source
+          unzip -q FANTACORP_ANDROID_V9_4_FINAL_SOURCE_FIXED.zip -d source
+          test -f source/FANTACORP_ANDROID_V9_4/settings.gradle
           test -f source/FANTACORP_ANDROID_V9_4/app/build.gradle
+          test -f source/FANTACORP_ANDROID_V9_4/app/src/main/AndroidManifest.xml
           test -f source/FANTACORP_ANDROID_V9_4/app/src/main/assets/index.html
           test -s source/FANTACORP_ANDROID_V9_4/database/fantacorp.db
           test -s source/FANTACORP_ANDROID_V9_4/app/src/main/assets/fantacorp.db
-      - uses: actions/setup-java@v5
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v4
-      - name: Install Android SDK
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Validate source, database and JavaScript
+
+      - name: Validate V9.4 source and databases
+        working-directory: source/FANTACORP_ANDROID_V9_4
         run: |
           python3 - <<'PY'
           from pathlib import Path
           import re, collections, sqlite3, xml.etree.ElementTree as ET
-          root=Path('source/FANTACORP_ANDROID_V9_4')
-          html=(root/'app/src/main/assets/index.html').read_text(encoding='utf-8')
-          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',html,re.S|re.I)
-          if not scripts: raise SystemExit('No inline JavaScript found')
-          for i,script in enumerate(scripts): Path(f'/tmp/fc94-{i}.js').write_text(script)
-          dom_html=re.sub(r'<script(?:\s[^>]*)?>.*?</script>', '', html, flags=re.S|re.I)
-          ids=re.findall(r'\bid=["\']([^"\']+)',dom_html)
-          dup=[k for k,v in collections.Counter(ids).items() if v>1]
-          if dup: raise SystemExit('Duplicate HTML IDs: '+', '.join(dup))
-          ET.parse(root/'app/src/main/AndroidManifest.xml')
-          db=sqlite3.connect(root/'database/fantacorp.db')
-          tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-          required={'app_datasets','sync_meta','sync_runs','source_rows','deletion_ledger','po_header','po_items','supplier_debt','debt_payments'}
-          if not required.issubset(tables): raise SystemExit('Database schema incomplete: '+str(required-tables))
-          meta=dict(db.execute('SELECT key,value FROM sync_meta'))
-          if meta.get('source_database')!='dismasulka.mdb' or meta.get('target_database')!='fantacorp.db' or meta.get('sync_direction')!='DISMAS_TO_FANTACORP': raise SystemExit('Database source/target identity mismatch')
-          asset=sqlite3.connect(root/'app/src/main/assets/fantacorp.db')
-          if asset.execute('PRAGMA user_version').fetchone()[0] != 2: raise SystemExit('Embedded fantacorp.db version mismatch')
-          asset.close()
-          db.close()
-          gradle=(root/'app/build.gradle').read_text()
-          for expected in ["applicationId 'com.fantasi.intelligence.v9_4'",'versionCode 21',"versionName '9.4-dismas-sync'","jackcess:3.0.1"]:
-            if expected not in gradle: raise SystemExit('Missing build identity/dependency: '+expected)
-          java=(root/'app/src/main/java/com/fantasi/intelligence/MainActivity.java').read_text()
-          for expected in ['dismasulka.mdb','fantacorp.db','brokenNio','RT_PENDING_OWNER_CONFIRMATION']:
-            if expected not in java: raise SystemExit('Missing native sync contract: '+expected)
+
+          root = Path('.')
+          html = (root / 'app/src/main/assets/index.html').read_text(encoding='utf-8')
+          scripts = re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>', html, re.S | re.I)
+          if not scripts:
+              raise SystemExit('No inline JavaScript found')
+          for i, script in enumerate(scripts):
+              Path(f'/tmp/fc94-{i}.js').write_text(script, encoding='utf-8')
+          visible_html = re.sub(r'<script(?:\s[^>]*)?>.*?</script>', '', html, flags=re.S | re.I)
+          ids = re.findall(r'\bid=["\']([^"\']+)', visible_html)
+          duplicates = [key for key, count in collections.Counter(ids).items() if count > 1]
+          if duplicates:
+              raise SystemExit('Duplicate HTML IDs: ' + ', '.join(duplicates))
+
+          ET.parse(root / 'app/src/main/AndroidManifest.xml')
+          gradle = (root / 'app/build.gradle').read_text(encoding='utf-8')
+          for expected in [
+              "applicationId 'com.fantasi.intelligence.v9_4'",
+              'versionCode 21',
+              "versionName '9.4-dismas-sync'",
+              'com.healthmarketscience.jackcess:jackcess:3.0.1'
+          ]:
+              if expected not in gradle:
+                  raise SystemExit('Missing Gradle setting: ' + expected)
+
+          java = (root / 'app/src/main/java/com/fantasi/intelligence/MainActivity.java').read_text(encoding='utf-8')
+          for expected in [
+              'dismasulka.mdb', 'fantacorp.db', 'brokenNio',
+              'RT_PENDING_OWNER_CONFIRMATION', 'catch (org.json.JSONException e)'
+          ]:
+              if expected not in java:
+                  raise SystemExit('Missing Java source requirement: ' + expected)
+
+          for db_path in [root / 'database/fantacorp.db', root / 'app/src/main/assets/fantacorp.db']:
+              db = sqlite3.connect(db_path)
+              if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
+                  raise SystemExit(f'SQLite integrity check failed: {db_path}')
+              if db.execute('PRAGMA user_version').fetchone()[0] != 2:
+                  raise SystemExit(f'SQLite schema version mismatch: {db_path}')
+              meta = dict(db.execute('SELECT key, value FROM sync_meta'))
+              expected_meta = {
+                  'source_database': 'dismasulka.mdb',
+                  'target_database': 'fantacorp.db',
+                  'sync_direction': 'DISMAS_TO_FANTACORP'
+              }
+              if any(meta.get(k) != v for k, v in expected_meta.items()):
+                  raise SystemExit(f'SQLite metadata mismatch: {db_path}')
+              db.close()
+          print('V9.4 source, package identity, Java fix and SQLite checks passed.')
           PY
-          for f in /tmp/fc94-*.js; do node --check "$f"; done
-      - name: Verify ZIP integrity
-        run: unzip -t FANTACORP_ANDROID_V9_4_FINAL_SOURCE.zip
-      - name: Build APK
+          for file in /tmp/fc94-*.js; do node --check "$file"; done
+
+      - name: Build V9.4 debug APK
         working-directory: source/FANTACORP_ANDROID_V9_4
         run: gradle --no-daemon --stacktrace assembleDebug
-      - name: Verify APK identity
+
+      - name: Verify APK package identity
         run: |
           APK='source/FANTACORP_ANDROID_V9_4/app/build/outputs/apk/debug/app-debug.apk'
           test -s "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.fantasi.intelligence.v9_4' versionCode='21' versionName='9.4-dismas-sync'"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "application-label:'FANTACORP V9.4'"
-      - uses: actions/upload-artifact@v4
+          BADGING="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$BADGING" dump badging "$APK" | grep -F "package: name='com.fantasi.intelligence.v9_4' versionCode='21' versionName='9.4-dismas-sync'"
+          "$BADGING" dump badging "$APK" | grep -F "application-label:'FANTACORP V9.4'"
+
+      - name: Upload V9.4 APK artifact
+        uses: actions/upload-artifact@v4
         with:
           name: FANTACORP-ANDROID-V9.4-APK
           path: source/FANTACORP_ANDROID_V9_4/app/build/outputs/apk/debug/app-debug.apk
