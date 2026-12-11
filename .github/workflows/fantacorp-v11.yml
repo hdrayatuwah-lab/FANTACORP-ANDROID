@@ -1,0 +1,121 @@
+name: Build FANTACORP Android V11
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'FANTACORP-V11-SOURCE-REVISED.zip'
+      - '.github/workflows/fantacorp-v11.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate and extract V11 source
+        run: |
+          set -euo pipefail
+          test -s FANTACORP-V11-SOURCE-REVISED.zip
+          unzip -t FANTACORP-V11-SOURCE-REVISED.zip
+          mkdir -p source
+          unzip -q FANTACORP-V11-SOURCE-REVISED.zip -d source
+          ROOT='source/FANTACORP_ANDROID_V11'
+          test -f "$ROOT/settings.gradle"
+          test -f "$ROOT/app/build.gradle"
+          test -f "$ROOT/app/src/main/AndroidManifest.xml"
+          test -f "$ROOT/app/src/main/assets/index.html"
+          test -s "$ROOT/database/fantacorp.db"
+          test -s "$ROOT/app/src/main/assets/fantacorp.db"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: 15859902
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.9'
+
+      - name: Static validation — identity, source, and databases
+        working-directory: source/FANTACORP_ANDROID_V11
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, collections, sqlite3, xml.etree.ElementTree as ET, hashlib
+          root=Path('.')
+          gradle=(root/'app/build.gradle').read_text()
+          expected=["applicationId 'com.fantasi.intelligence.v11'",'versionCode 23',"versionName '11.0-dismas-sync-stability'",'jackcess:3.0.1']
+          for x in expected:
+              if x not in gradle: raise SystemExit('Gradle identity/dependency mismatch: '+x)
+          manifest=root/'app/src/main/AndroidManifest.xml'
+          ET.parse(manifest)
+          if 'FANTACORP V11' not in manifest.read_text(): raise SystemExit('Wrong launcher label')
+          java=(root/'app/src/main/java/com/fantasi/intelligence/MainActivity.java').read_text()
+          required=['ACTION_OPEN_DOCUMENT','Dismasulka.mdb','setReadOnly(true)','fantacorp.db','MDB_OPEN_BEGIN','MDB_OPEN_OK','OutOfMemoryError','rowsSinceCommit','Stream missing rows directly','RT_PENDING_OWNER_CONFIRMATION']
+          for x in required:
+              if x not in java: raise SystemExit('Missing V11 sync implementation: '+x)
+          if 'ArrayList<String[]> missingRows' in java: raise SystemExit('Unbounded missing-row list remains')
+          html=(root/'app/src/main/assets/index.html').read_text()
+          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',html,re.S|re.I)
+          if not scripts: raise SystemExit('No inline JavaScript found')
+          for i,script in enumerate(scripts): Path(f'/tmp/fc11-{i}.js').write_text(script)
+          visible=re.sub(r"<script(?:\s[^>]*)?>.*?</script>",'',html,flags=re.S|re.I)
+          ids=re.findall(r"\bid=[\"']([^\"']+)",visible)
+          dup=[k for k,v in collections.Counter(ids).items() if v>1]
+          if dup: raise SystemExit('Duplicate HTML IDs: '+', '.join(dup))
+          dbs=[root/'database/fantacorp.db',root/'app/src/main/assets/fantacorp.db']
+          for p in dbs:
+              db=sqlite3.connect(p)
+              if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok': raise SystemExit('SQLite integrity failed: '+str(p))
+              if db.execute('PRAGMA user_version').fetchone()[0]!=2: raise SystemExit('SQLite schema version mismatch: '+str(p))
+              meta=dict(db.execute('SELECT key,value FROM sync_meta'))
+              for k,v in {'source_database':'dismasulka.mdb','target_database':'fantacorp.db','sync_direction':'DISMAS_TO_FANTACORP'}.items():
+                  if meta.get(k)!=v: raise SystemExit('SQLite metadata mismatch: '+str(p))
+              db.close()
+          if hashlib.sha256(dbs[0].read_bytes()).digest()!=hashlib.sha256(dbs[1].read_bytes()).digest():
+              raise SystemExit('Packaged SQLite DB differs from canonical DB')
+          print('V11 static validation passed')
+          PY
+          for f in /tmp/fc11-*.js; do node --check "$f"; done
+
+      - name: Build V11 debug APK
+        working-directory: source/FANTACORP_ANDROID_V11
+        run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Verify APK package identity and label
+        run: |
+          set -euo pipefail
+          APK='source/FANTACORP_ANDROID_V11/app/build/outputs/apk/debug/app-debug.apk'
+          test -s "$APK"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$AAPT" dump badging "$APK" | grep -F "package: name='com.fantasi.intelligence.v11' versionCode='23' versionName='11.0-dismas-sync-stability'"
+          "$AAPT" dump badging "$APK" | grep -F "application-label:'FANTACORP V11'"
+          mkdir -p release
+          cp "$APK" release/FANTACORP-V11.apk
+          sha256sum release/FANTACORP-V11.apk
+
+      - name: Upload V11 APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FANTACORP-V11
+          path: release/FANTACORP-V11.apk
+          if-no-files-found: error
+          retention-days: 14
