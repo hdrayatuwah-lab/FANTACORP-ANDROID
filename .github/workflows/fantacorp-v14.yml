@@ -1,0 +1,147 @@
+name: Build FANTACORP Android V14
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'FANTACORP-V14-SOURCE-REVISED.zip'
+      - '.github/workflows/fantacorp-v14.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate and extract V14 source
+        run: |
+          set -euo pipefail
+          test -s FANTACORP-V14-SOURCE-REVISED.zip
+          unzip -t FANTACORP-V14-SOURCE-REVISED.zip
+          mkdir -p source
+          unzip -q FANTACORP-V14-SOURCE-REVISED.zip -d source
+          ROOT='source/FANTACORP_ANDROID_V14'
+          test -f "$ROOT/settings.gradle"
+          test -f "$ROOT/app/build.gradle"
+          test -f "$ROOT/app/src/main/AndroidManifest.xml"
+          test -f "$ROOT/app/src/main/assets/index.html"
+          test -s "$ROOT/database/fantacorp.db"
+          test -s "$ROOT/app/src/main/assets/fantacorp.db"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: 15859902
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.9'
+
+      - name: Validate source identity, diagnostics, and SQLite databases
+        working-directory: source/FANTACORP_ANDROID_V14
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, collections, sqlite3, xml.etree.ElementTree as ET, hashlib
+          root=Path('.')
+          gradle=(root/'app/build.gradle').read_text()
+          expected=["applicationId 'com.fantasi.intelligence.v14'",'versionCode 26',"versionName '14.0-jackcess-resource-fix'",'jackcess:3.0.1']
+          for x in expected:
+              if x not in gradle: raise SystemExit('Gradle identity/dependency mismatch: '+x)
+          ET.parse(root/'app/src/main/AndroidManifest.xml')
+          if 'FANTACORP V14' not in (root/'app/src/main/AndroidManifest.xml').read_text(): raise SystemExit('Wrong launcher label')
+          java=(root/'app/src/main/java/com/fantasi/intelligence/MainActivity.java').read_text()
+          for x in ['ACTION_OPEN_DOCUMENT','chooseMdbFile','startMdbSync','source.mdb','setReadOnly(true)','fantacorp.db','saveMdbDiagnostic','copyMdbDiagnostic','CAUSE CHAIN','FULL STACK TRACE','JACKCESS_RESOURCE_PREFLIGHT','JACKCESS_RESOURCE_NOT_ACCESSIBLE']:
+              if x not in java: raise SystemExit('Missing MDB/diagnostic implementation: '+x)
+          if 'chooseAndSyncDismas' in java: raise SystemExit('Combined choose-and-sync bridge remains')
+          if 'Dismasulka.mdb".equalsIgnoreCase' in java or 'Dismas.mdb".equalsIgnoreCase' in java:
+              raise SystemExit('Hardcoded MDB filename validation remains')
+          html=(root/'app/src/main/assets/index.html').read_text()
+          for x in ['chooseMdbBtn','startMdbSyncBtn','copyMdbDiagnosticBtn','Salin Detail Error MDB','window.onMdbFileSelected']:
+              if x not in html: raise SystemExit('Missing MDB UI: '+x)
+          scripts=re.findall(r"<script(?:\s[^>]*)?>(.*?)</script>",html,re.S|re.I)
+          if not scripts: raise SystemExit('No inline JavaScript found')
+          for i,script in enumerate(scripts): Path(f'/tmp/fc14-{i}.js').write_text(script)
+          visible=re.sub(r"<script(?:\s[^>]*)?>.*?</script>",'',html,flags=re.S|re.I)
+          ids=re.findall(r"\bid=[\"\\']([^\"\\']+)",visible)
+          dup=[k for k,v in collections.Counter(ids).items() if v>1]
+          if dup: raise SystemExit('Duplicate HTML IDs: '+', '.join(dup))
+          dbs=[root/'database/fantacorp.db',root/'app/src/main/assets/fantacorp.db']
+          for p in dbs:
+              db=sqlite3.connect(p)
+              if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok': raise SystemExit('SQLite integrity failed: '+str(p))
+              if db.execute('PRAGMA user_version').fetchone()[0]!=2: raise SystemExit('SQLite schema version mismatch: '+str(p))
+              db.close()
+          if hashlib.sha256(dbs[0].read_bytes()).digest()!=hashlib.sha256(dbs[1].read_bytes()).digest(): raise SystemExit('Packaged SQLite DB differs from canonical DB')
+          print('V14 source validation passed')
+          PY
+          for f in /tmp/fc14-*.js; do node --check "$f"; done
+
+      - name: Build V14 debug APK
+        working-directory: source/FANTACORP_ANDROID_V14
+        run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Verify all Jackcess resources were generated
+        working-directory: source/FANTACORP_ANDROID_V14
+        run: |
+          set -euo pipefail
+          RAW='app/build/generated/jackcess-res/raw'
+          for f in index_codes_genleg.txt index_codes_ext_genleg.txt index_codes_gen.txt index_codes_ext_gen.txt empty.mdb empty2003.mdb empty2007.accdb; do
+            test -s "$RAW/$f" || { echo "MISSING JACKCESS RESOURCE: $f"; exit 1; }
+            echo "RESOURCE_OK $f $(wc -c < "$RAW/$f") bytes"
+          done
+          echo "JACKCESS_GENERATED_RESOURCE_CHECK=PASS"
+
+      - name: Verify APK identity and every Jackcess raw resource
+        run: |
+          set -euo pipefail
+          APK='source/FANTACORP_ANDROID_V14/app/build/outputs/apk/debug/app-debug.apk'
+          test -s "$APK"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$AAPT" dump badging "$APK" | grep -F "package: name='com.fantasi.intelligence.v14' versionCode='26' versionName='14.0-jackcess-resource-fix'"
+          "$AAPT" dump badging "$APK" | grep -F "application-label:'FANTACORP V14'"
+          "$AAPT" dump resources "$APK" > /tmp/v14-resources.txt
+          RAW='source/FANTACORP_ANDROID_V14/app/build/generated/jackcess-res/raw'
+          test -d "$RAW"
+          count=0
+          while IFS= read -r file; do
+            base="${file##*/}"
+            resource_name="${base%.*}"
+            grep -F "raw/$resource_name" /tmp/v14-resources.txt >/dev/null || {
+              echo "APK RESOURCE TABLE MISSING: raw/$resource_name (from $base)"
+              exit 1
+            }
+            test -s "$file"
+            echo "APK_RESOURCE_OK raw/$resource_name"
+            count=$((count + 1))
+          done < <(find "$RAW" -maxdepth 1 -type f | sort)
+          test "$count" -gt 0
+          echo "ALL_JACKCESS_RESOURCES_VERIFIED=$count"
+          mkdir -p release
+          cp "$APK" release/FANTACORP-V14.apk
+          sha256sum release/FANTACORP-V14.apk
+
+      - name: Upload V14 APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FANTACORP-V14
+          path: release/FANTACORP-V14.apk
+          if-no-files-found: error
+          retention-days: 14
