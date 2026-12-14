@@ -5,7 +5,6 @@ on:
   push:
     paths:
       - 'FANTACORP-V16-SOURCE-REVISED.zip'
-      - '.github/workflows/fantacorp-v16.yml'
 
 permissions:
   contents: read
@@ -69,7 +68,7 @@ jobs:
           if 'FANTACORP V16' not in (root/'app/src/main/AndroidManifest.xml').read_text(): raise SystemExit('Wrong launcher label')
           if "rootProject.name = 'FANTACORP_ANDROID_V16'" not in (root/'settings.gradle').read_text(): raise SystemExit('Wrong Gradle root project name')
           java=(root/'app/src/main/java/com/fantasi/intelligence/MainActivity.java').read_text()
-          for x in ['getDatasetByteLength','getDatasetChunkBase64','beginDatasetBatch','commitDatasetBatch','canReadDatasetForSession','canReadSourceTable','canWriteDatasets','redactPermissionFields','sanitizeCashierRow','login(String username, String password)','createUser(String username,String password,String role,String permissionsJson)','setUserPermissions(String username,String permissionsJson)','normalizeUserPermissions','isAuthenticated()','currentRole()','ContentValues done = new ContentValues();','done.put(\"status\", \"SUCCESS\")','substr(CAST(json_data AS BLOB)','ACTION_OPEN_DOCUMENT','chooseMdbFile','startMdbSync','source.mdb','setReadOnly(true)','fantacorp.db','saveMdbDiagnostic','copyMdbDiagnostic','CAUSE CHAIN','FULL STACK TRACE','JACKCESS_RESOURCE_PREFLIGHT','JACKCESS_RESOURCE_NOT_ACCESSIBLE','new ClassLoader(jackcessLoader)','openRawResource(resourceId)','getIdentifier(rawName, \"raw\", appPackageName)']:
+          for x in ['getDatasetByteLength','getDatasetChunkBase64','beginDatasetBatch','commitDatasetBatch','canReadDatasetForSession','canReadSourceTable','canWriteDatasets','redactPermissionFields','sanitizeCashierRow','login(String username, String password)','createUser(String username,String password,String role,String permissionsJson)','setUserPermissions(String username,String permissionsJson)','normalizeUserPermissions','isAuthenticated()','currentRole()','createMasterAsync(String username, String password, String requestId)','loginAsync(String username, String password, String requestId)','MASTER_CREATE_ASYNC completed=','LOGIN_ASYNC completed=','ContentValues done = new ContentValues();','done.put(\"status\", \"SUCCESS\")','substr(CAST(json_data AS BLOB)','ACTION_OPEN_DOCUMENT','chooseMdbFile','startMdbSync','source.mdb','setReadOnly(true)','fantacorp.db','saveMdbDiagnostic','copyMdbDiagnostic','CAUSE CHAIN','FULL STACK TRACE','JACKCESS_RESOURCE_PREFLIGHT','JACKCESS_RESOURCE_NOT_ACCESSIBLE','new ClassLoader(jackcessLoader)','openRawResource(resourceId)','getIdentifier(rawName, \"raw\", appPackageName)']:
               if x not in java: raise SystemExit('Missing MDB/diagnostic implementation: '+x)
           if 'chooseAndSyncDismas' in java: raise SystemExit('Combined choose-and-sync bridge remains')
           html=(root/'app/src/main/assets/index.html').read_text()
@@ -79,7 +78,7 @@ jobs:
           if 'File MDB sama dengan sinkronisasi terakhir' not in html: raise SystemExit('Same-MDB no-remap optimization missing')
           if 'Dismasulka.mdb".equalsIgnoreCase' in java or 'Dismas.mdb".equalsIgnoreCase' in java:
               raise SystemExit('Hardcoded MDB filename validation remains')
-          for x in ['readNativeDataset','getDatasetChunkBase64','beginDatasetBatch','commitDatasetBatch','TextDecoder(\'utf-8\',{fatal:true})','chooseMdbBtn','startMdbSyncBtn','copyMdbDiagnosticBtn','Salin Detail Error MDB','window.onMdbFileSelected','id=\"users\"','id=\"usersNav\"','createUser','saveUserPermissions','currentRole','Mode KASIR','data-user-action','cashier-mode']:
+          for x in ['readNativeDataset','getDatasetChunkBase64','beginDatasetBatch','commitDatasetBatch','TextDecoder(\'utf-8\',{fatal:true})','chooseMdbBtn','startMdbSyncBtn','copyMdbDiagnosticBtn','Salin Detail Error MDB','window.onMdbFileSelected','id=\"users\"','id=\"usersNav\"','createUser','saveUserPermissions','currentRole','Mode KASIR','data-user-action','cashier-mode','callNativeAuthAsync','onFantacorpAuthResult','Tidak ada jawaban dari modul autentikasi Android dalam 30 detik','V16 by: Ikbal.R','object-fit:contain']:
               if x not in html: raise SystemExit('Missing MDB UI: '+x)
           scripts=re.findall(r"<script(?:\s[^>]*)?>(.*?)</script>",html,re.S|re.I)
           if not scripts: raise SystemExit('No inline JavaScript found')
