@@ -89,7 +89,7 @@ jobs:
               if x not in html: raise SystemExit('Missing MDB UI: '+x)
           scripts=re.findall(r"<script(?:\s[^>]*)?>(.*?)</script>",html,re.S|re.I)
           if not scripts: raise SystemExit('No inline JavaScript found')
-          for i,script in enumerate(scripts): Path(f'/tmp/fc18-{i}.js').write_text(script)
+          for i,script in enumerate(scripts): Path(f'/tmp/fc19-{i}.js').write_text(script)
           visible=re.sub(r"<script(?:\s[^>]*)?>.*?</script>",'',html,flags=re.S|re.I)
           ids=re.findall(r"\bid=[\"\\']([^\"\\']+)",visible)
           dup=[k for k,v in collections.Counter(ids).items() if v>1]
