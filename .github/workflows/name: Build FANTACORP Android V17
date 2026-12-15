@@ -1,0 +1,143 @@
+name: Build FANTACORP Android V17
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'FANTACORP-V17-SOURCE-FINAL.zip'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate and extract V17 source
+        run: |
+          set -euo pipefail
+          test -s FANTACORP-V17-SOURCE-FINAL.zip
+          unzip -t FANTACORP-V17-SOURCE-FINAL.zip
+          mkdir -p source
+          unzip -q FANTACORP-V17-SOURCE-FINAL.zip -d source
+          ROOT='source/FANTACORP_ANDROID_V17'
+          test -f "$ROOT/settings.gradle"
+          test -f "$ROOT/app/build.gradle"
+          test -f "$ROOT/app/src/main/AndroidManifest.xml"
+          test -f "$ROOT/app/src/main/assets/index.html"
+          test -s "$ROOT/database/fantacorp.db"
+          test -s "$ROOT/app/src/main/assets/fantacorp.db"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: 15859902
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.9'
+
+      - name: Validate V17 identity, login recovery, database, and assets
+        working-directory: source/FANTACORP_ANDROID_V17
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, collections, sqlite3, xml.etree.ElementTree as ET, hashlib
+          root=Path('.')
+          gradle=(root/'app/build.gradle').read_text()
+          expected=["applicationId 'com.fantasi.intelligence.v17'",'versionCode 29',"versionName '17.0-login-recovery-final'",'jackcess:3.0.1']
+          for x in expected:
+              if x not in gradle: raise SystemExit('Gradle identity/dependency mismatch: '+x)
+          ET.parse(root/'app/src/main/AndroidManifest.xml')
+          manifest=(root/'app/src/main/AndroidManifest.xml').read_text()
+          if 'FANTACORP V17' not in manifest: raise SystemExit('Wrong launcher label')
+          if "rootProject.name = 'FANTACORP_ANDROID_V17'" not in (root/'settings.gradle').read_text(): raise SystemExit('Wrong Gradle root project name')
+          java=(root/'app/src/main/java/com/fantasi/intelligence/MainActivity.java').read_text()
+          for x in ['ping()','createMasterAsync(String username, String password, String requestId)','loginAsync(String username, String password, String requestId)','window.__fcEarlyAuthResult','window.onFantacorpAuthResult','runOnUiThread','MASTER_CREATE_ASYNC completed=','LOGIN_ASYNC completed=','getDatasetByteLength','getDatasetChunkBase64','beginDatasetBatch','commitDatasetBatch','canReadDatasetForSession','canReadSourceTable','canWriteDatasets','sanitizeCashierRow','setReadOnly(true)','fantacorp.db']:
+              if x not in java: raise SystemExit('Missing Java/native implementation: '+x)
+          html=(root/'app/src/main/assets/index.html').read_text()
+          for x in ['V17 by: Ikbal.R','window.__fcEarlyAuthResult','createMasterAsync','loginAsync','AuthBridge Android tidak terdeteksi','window.__fcEnterSystem=enterSystem','window.__fcUnlockAfterAuth','FANTACORP_V17_EARLY_AUTH','object-fit:contain']:
+              if x not in html: raise SystemExit('Missing V17 login/UI marker: '+x)
+          if 'style="width:100%;height:100%;object-fit:contain;border-radius:14px"' in html: raise SystemExit('Obsolete inline logo style overrides safe logo sizing')
+          if 'button.disabled=!authBridge' in html: raise SystemExit('Login button is still disabled when bridge lookup fails')
+          if '.creator-credit{position:fixed;right:31px;bottom:calc(env(safe-area-inset-bottom,0px) + 17px)' in html: raise SystemExit('Obsolete signature position remains')
+          if 'V16 by: Ikbal.R' in html: raise SystemExit('V16 signature remains in V17 HTML')
+          if 'Early login event guard' in html: raise SystemExit('Old V16 early login guard remains')
+          if 'await restoreDatasets();' not in html: raise SystemExit('Expected dataset restore path missing')
+          scripts=re.findall(r"<script(?:\s[^>]*)?>(.*?)</script>",html,re.S|re.I)
+          if not scripts: raise SystemExit('No inline JavaScript found')
+          for i,script in enumerate(scripts): Path(f'/tmp/fc17-{i}.js').write_text(script)
+          visible=re.sub(r"<script(?:\s[^>]*)?>.*?</script>",'',html,flags=re.S|re.I)
+          ids=re.findall(r"\bid=[\"\']([^\"\']+)",visible)
+          dup=[k for k,v in collections.Counter(ids).items() if v>1]
+          if dup: raise SystemExit('Duplicate HTML IDs: '+', '.join(dup))
+          dbs=[root/'database/fantacorp.db',root/'app/src/main/assets/fantacorp.db']
+          for p in dbs:
+              db=sqlite3.connect(p)
+              if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok': raise SystemExit('SQLite integrity failed: '+str(p))
+              if db.execute('PRAGMA user_version').fetchone()[0]!=3: raise SystemExit('SQLite schema version mismatch: '+str(p))
+              db.close()
+          if hashlib.sha256(dbs[0].read_bytes()).digest()!=hashlib.sha256(dbs[1].read_bytes()).digest(): raise SystemExit('Packaged SQLite DB differs from canonical DB')
+          print('V17 source validation passed')
+          PY
+          for f in /tmp/fc17-*.js; do node --check "$f"; done
+          node qa/test_v17_early_auth.js
+
+      - name: Build V17 debug APK
+        working-directory: source/FANTACORP_ANDROID_V17
+        run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Verify generated Jackcess resources
+        working-directory: source/FANTACORP_ANDROID_V17
+        run: |
+          set -euo pipefail
+          RAW='app/build/generated/jackcess-res/raw'
+          for f in index_codes_genleg.txt index_codes_ext_genleg.txt index_codes_gen.txt index_codes_ext_gen.txt empty.mdb empty2003.mdb empty2007.accdb; do
+            test -s "$RAW/$f" || { echo "MISSING JACKCESS RESOURCE: $f"; exit 1; }
+          done
+          echo 'JACKCESS_GENERATED_RESOURCE_CHECK=PASS'
+
+      - name: Verify APK identity and package artifact
+        run: |
+          set -euo pipefail
+          APK='source/FANTACORP_ANDROID_V17/app/build/outputs/apk/debug/app-debug.apk'
+          test -s "$APK"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$AAPT" dump badging "$APK" | grep -F "package: name='com.fantasi.intelligence.v17' versionCode='29' versionName='17.0-login-recovery-final'"
+          "$AAPT" dump badging "$APK" | grep -F "application-label:'FANTACORP V17'"
+          "$AAPT" dump resources "$APK" > /tmp/v17-resources.txt
+          RAW='source/FANTACORP_ANDROID_V17/app/build/generated/jackcess-res/raw'
+          count=0
+          while IFS= read -r file; do
+            base="${file##*/}"; resource_name="${base%.*}"
+            grep -F "raw/$resource_name" /tmp/v17-resources.txt >/dev/null || { echo "APK RESOURCE TABLE MISSING: raw/$resource_name"; exit 1; }
+            test -s "$file"; count=$((count + 1))
+          done < <(find "$RAW" -maxdepth 1 -type f | sort)
+          test "$count" -gt 0
+          mkdir -p release
+          cp "$APK" release/FANTACORP-V17.apk
+          sha256sum release/FANTACORP-V17.apk
+
+      - name: Upload V17 APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FANTACORP-V17
+          path: release/FANTACORP-V17.apk
+          if-no-files-found: error
+          retention-days: 14
