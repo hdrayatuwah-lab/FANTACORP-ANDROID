@@ -132,7 +132,7 @@ jobs:
           APK='source/FANTACORP_ANDROID_V17/app/build/outputs/apk/debug/app-debug.apk'
           test -s "$APK"
           AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
-          "$AAPT" dump badging "$APK" | grep -F "package: name='com.fantasi.intelligence.v17' versionCode='28' versionName='17.0-login-recovery-final'"
+          "$AAPT" dump badging "$APK" | grep -F "package: name='com.fantasi.intelligence.v17' versionCode='29' versionName='17.0-login-recovery-final'"
           "$AAPT" dump badging "$APK" | grep -F "application-label:'FANTACORP V17'"
           "$AAPT" dump resources "$APK" > /tmp/v17-resources.txt
           RAW='source/FANTACORP_ANDROID_V17/app/build/generated/jackcess-res/raw'
