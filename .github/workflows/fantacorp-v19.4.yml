@@ -1,0 +1,198 @@
+name: Build FANTACORP Android V19.4
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'FANTACORP-V19.4-SOURCE-FINAL.zip'
+      - '.github/workflows/fantacorp-v19.4.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate and extract V19.4 source
+        run: |
+          set -euo pipefail
+          test -s FANTACORP-V19.4-SOURCE-FINAL.zip
+          unzip -t FANTACORP-V19.4-SOURCE-FINAL.zip
+          mkdir -p source
+          unzip -q FANTACORP-V19.4-SOURCE-FINAL.zip -d source
+          ROOT='source/FANTACORP_ANDROID_V19_4'
+          test -f "$ROOT/settings.gradle"
+          test -f "$ROOT/app/build.gradle"
+          test -f "$ROOT/app/src/main/AndroidManifest.xml"
+          test -f "$ROOT/app/src/main/assets/index.html"
+          test -s "$ROOT/database/fantacorp.db"
+          test -s "$ROOT/app/src/main/assets/fantacorp.db"
+          test -s "$ROOT/qa/test_v17_early_auth.js"
+          test -s "$ROOT/qa/test_v18_groupof.js"
+          test -s "$ROOT/qa/test_v19_numeric_helper.js"
+          test -s "$ROOT/qa/test_v19_dataset_error_helpers.js"
+          test -s "$ROOT/qa/test_v19_2_export_helpers.js"
+          test -s "$ROOT/qa/test_v19_3_reorder_dual_export.js"
+          test -s "$ROOT/qa/test_v19_3_debt_doc_detail.js"
+          test -s "$ROOT/qa/test_v19_3_export_inventory.js"
+          test -s "$ROOT/qa/test_v19_4_version_identity.js"
+          test -s "$ROOT/qa/test_v19_4_debt_supplier_po.js"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: 15859902
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.9'
+
+      # Persist the V19.3 debug signing identity across future GitHub-hosted runners.
+      # This establishes a stable V19.3 key; it cannot recreate an unknown V19.1 private key.
+      - name: Restore persistent V19.3 signing key (preserve update signature)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: fantacorp-v19.3-debug-signing-v1
+
+      - name: Prepare persistent debug signing key
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android"
+          if [ ! -s "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -keypass android \
+              -alias androiddebugkey \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA -keysize 2048 -validity 10000
+          fi
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey
+
+      - name: Validate source identity, exports, diagnostics, and SQLite databases
+        working-directory: source/FANTACORP_ANDROID_V19_4
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, collections, sqlite3, xml.etree.ElementTree as ET, hashlib
+          root=Path('.')
+          gradle=(root/'app/build.gradle').read_text()
+          expected=["applicationId 'com.fantasi.intelligence.v19_2'",'versionCode 36',"versionName '19.4-dashboard-debt-po'",'jackcess:3.0.1']
+          for x in expected:
+              if x not in gradle: raise SystemExit('Gradle identity/dependency mismatch: '+x)
+          manifest=(root/'app/src/main/AndroidManifest.xml').read_text()
+          ET.parse(root/'app/src/main/AndroidManifest.xml')
+          if 'FANTACORP V19.4' not in manifest: raise SystemExit('Wrong V19.4 launcher label')
+          if "rootProject.name = 'FANTACORP_ANDROID_V19_4'" not in (root/'settings.gradle').read_text(): raise SystemExit('Wrong Gradle root project name')
+          shared=(root/'README_V19_4_DATA_CONTINUITY_ID.txt').read_text()
+          if 'com.fantasi.intelligence.v19_2' not in shared or 'V19.4' not in shared: raise SystemExit('Missing shared-data upgrade contract')
+          java=(root/'app/src/main/java/com/fantasi/intelligence/MainActivity.java').read_text()
+          for x in ['ACTION_CREATE_DOCUMENT','saveFile(String filename, String mimeType, String base64)','printCurrentPage()','ACTION_OPEN_DOCUMENT','chooseMdbFile','startMdbSync','setReadOnly(true)','fantacorp.db','saveMdbDiagnostic','copyMdbDiagnostic','JACKCESS_RESOURCE_PREFLIGHT','JACKCESS_RESOURCE_NOT_ACCESSIBLE']:
+              if x not in java: raise SystemExit('Missing native file/MDB implementation: '+x)
+          html=(root/'app/src/main/assets/index.html').read_text()
+          if '<title>FANTACORP V19.4 — FANTASI INTELLIGENCE SYSTEM</title>' not in html or 'V19.4 by: Ikbal.R' not in html:
+              raise SystemExit('Visible app version identity is not V19.4')
+          if re.search(r'FANTACORP V19\.[23]|V19\.[23] by:', html):
+              raise SystemExit('Legacy V19.2 visible version label remains')
+          # Validate the export functions and controls that actually exist in V19.3.
+          # Do not require obsolete V19.2 filenames/labels (e.g. Daftar_Order.xlsx).
+          export_checks=[
+              'function saveExportBlob(filename,blob,mimeType)',
+              'function exportWorkbook(filename,sheets)',
+              'function exportActiveXlsx()',
+              'function exportActivePdf()',
+              'FANTACORP_Rekap_Supplier',
+              'FANTACORP_Rincian_Supplier.xlsx',
+              'function downloadSupplierDetail()',
+              'function exportOnePO(i)',
+              'Ekspor laporan aktif · XLSX',
+              'Ekspor rekap supplier · XLSX',
+              'Ekspor rincian ini · XLSX',
+              'Ekspor PO Excel',
+              'function exportReorderAnalysis()',
+              'FANTACORP_Analisis_Reorder.xlsx',
+              'function exportReorderSupplierNote()',
+              'FANTACORP_Nota_PO_',
+              'Ekspor Analisis Reorder · XLSX',
+              'Ekspor Nota PO Supplier · XLSX',
+          ]
+          for x in export_checks:
+              if x not in html: raise SystemExit('Missing export implementation/control: '+x)
+          for x in ['Ekspor daftar order CSV (Excel)','Ekspor rekap supplier CSV']:
+              if x in html: raise SystemExit('Legacy misleading export label remains: '+x)
+          scripts=re.findall(r"<script(?:\s[^>]*)?>(.*?)</script>",html,re.S|re.I)
+          if not scripts: raise SystemExit('No inline JavaScript found')
+          for i,script in enumerate(scripts): Path(f'/tmp/fc193-{i}.js').write_text(script)
+          visible=re.sub(r"<script(?:\s[^>]*)?>.*?</script>",'',html,flags=re.S|re.I)
+          ids=re.findall(r"\bid=[\"\']([^\"\']+)",visible)
+          dup=[k for k,v in collections.Counter(ids).items() if v>1]
+          if dup: raise SystemExit('Duplicate HTML IDs: '+', '.join(dup))
+          dbs=[root/'database/fantacorp.db',root/'app/src/main/assets/fantacorp.db']
+          for p in dbs:
+              db=sqlite3.connect(p)
+              if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok': raise SystemExit('SQLite integrity failed: '+str(p))
+              if db.execute('PRAGMA user_version').fetchone()[0]!=3: raise SystemExit('SQLite schema version mismatch: '+str(p))
+              db.close()
+          if hashlib.sha256(dbs[0].read_bytes()).digest()!=hashlib.sha256(dbs[1].read_bytes()).digest(): raise SystemExit('Packaged SQLite DB differs from canonical DB')
+          print('V19.4 static source validation passed')
+          PY
+          for f in /tmp/fc193-*.js; do node --check "$f"; done
+          node qa/test_v17_early_auth.js
+          node qa/test_v18_groupof.js
+          node qa/test_v19_numeric_helper.js
+          node qa/test_v19_dataset_error_helpers.js
+          node qa/test_v19_2_export_helpers.js
+          node qa/test_v19_3_reorder_dual_export.js
+          node qa/test_v19_3_debt_doc_detail.js
+          node qa/test_v19_3_export_inventory.js
+          node qa/test_v19_4_version_identity.js
+          node qa/test_v19_4_debt_supplier_po.js
+
+      - name: Build V19.4 debug APK
+        working-directory: source/FANTACORP_ANDROID_V19_4
+        run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Verify Jackcess resources and APK identity
+        run: |
+          set -euo pipefail
+          ROOT='source/FANTACORP_ANDROID_V19_4'
+          RAW="$ROOT/app/build/generated/jackcess-res/raw"
+          for f in index_codes_genleg.txt index_codes_ext_genleg.txt index_codes_gen.txt index_codes_ext_gen.txt empty.mdb empty2003.mdb empty2007.accdb; do
+            test -s "$RAW/$f" || { echo "MISSING JACKCESS RESOURCE: $f"; exit 1; }
+          done
+          APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$AAPT" dump badging "$APK" | grep -F "package: name='com.fantasi.intelligence.v19_2' versionCode='36' versionName='19.4-dashboard-debt-po'"
+          "$AAPT" dump badging "$APK" | grep -F "application-label:'FANTACORP V19.4'"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee /tmp/v19-4-signature.txt
+          mkdir -p release
+          cp "$APK" release/FANTACORP-V19.4.apk
+          cp /tmp/v19-4-signature.txt release/FANTACORP-V19.4-SIGNATURE.txt
+          sha256sum release/FANTACORP-V19.4.apk
+
+      - name: Upload V19.4 APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FANTACORP-V19.4
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14
