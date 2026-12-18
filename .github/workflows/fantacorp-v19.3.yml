@@ -38,6 +38,7 @@ jobs:
           test -s "$ROOT/qa/test_v19_2_export_helpers.js"
           test -s "$ROOT/qa/test_v19_3_reorder_dual_export.js"
           test -s "$ROOT/qa/test_v19_3_debt_doc_detail.js"
+          test -s "$ROOT/qa/test_v19_3_export_inventory.js"
 
       - name: Set up Java 17
         uses: actions/setup-java@v5
@@ -104,8 +105,30 @@ jobs:
           for x in ['ACTION_CREATE_DOCUMENT','saveFile(String filename, String mimeType, String base64)','printCurrentPage()','ACTION_OPEN_DOCUMENT','chooseMdbFile','startMdbSync','setReadOnly(true)','fantacorp.db','saveMdbDiagnostic','copyMdbDiagnostic','JACKCESS_RESOURCE_PREFLIGHT','JACKCESS_RESOURCE_NOT_ACCESSIBLE']:
               if x not in java: raise SystemExit('Missing native file/MDB implementation: '+x)
           html=(root/'app/src/main/assets/index.html').read_text()
-          for x in ['function saveExportBlob(filename,blob,mimeType)','function exportWorkbook(filename,sheets)','function exportActiveXlsx()','function exportActivePdf()','FANTACORP_Daftar_Order.xlsx','FANTACORP_Rekap_Supplier','FANTACORP_Rincian_Supplier.xlsx','function exportOnePO(i)','Ekspor daftar order · XLSX','Ekspor rekap supplier · XLSX']:
-              if x not in html: raise SystemExit('Missing export implementation: '+x)
+          # Validate the export functions and controls that actually exist in V19.3.
+          # Do not require obsolete V19.2 filenames/labels (e.g. Daftar_Order.xlsx).
+          export_checks=[
+              'function saveExportBlob(filename,blob,mimeType)',
+              'function exportWorkbook(filename,sheets)',
+              'function exportActiveXlsx()',
+              'function exportActivePdf()',
+              'FANTACORP_Rekap_Supplier',
+              'FANTACORP_Rincian_Supplier.xlsx',
+              'function downloadSupplierDetail()',
+              'function exportOnePO(i)',
+              'Ekspor laporan aktif · XLSX',
+              'Ekspor rekap supplier · XLSX',
+              'Ekspor rincian ini · XLSX',
+              'Ekspor PO Excel',
+              'function exportReorderAnalysis()',
+              'FANTACORP_Analisis_Reorder.xlsx',
+              'function exportReorderSupplierNote()',
+              'FANTACORP_Nota_PO_',
+              'Ekspor Analisis Reorder · XLSX',
+              'Ekspor Nota PO Supplier · XLSX',
+          ]
+          for x in export_checks:
+              if x not in html: raise SystemExit('Missing V19.3 export implementation/control: '+x)
           for x in ['Ekspor daftar order CSV (Excel)','Ekspor rekap supplier CSV']:
               if x in html: raise SystemExit('Legacy misleading export label remains: '+x)
           scripts=re.findall(r"<script(?:\s[^>]*)?>(.*?)</script>",html,re.S|re.I)
@@ -132,6 +155,7 @@ jobs:
           node qa/test_v19_2_export_helpers.js
           node qa/test_v19_3_reorder_dual_export.js
           node qa/test_v19_3_debt_doc_detail.js
+          node qa/test_v19_3_export_inventory.js
 
       - name: Build V19.3 debug APK
         working-directory: source/FANTACORP_ANDROID_V19_3
