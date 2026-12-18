@@ -63,27 +63,37 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      # Persist the V19.3 debug signing identity across future GitHub-hosted runners.
-      # This establishes a stable V19.3 key; it cannot recreate an unknown V19.1 private key.
-      - name: Restore persistent V19.3 signing key (preserve update signature)
-        uses: actions/cache@v4
+      # V19.3 compatibility is mandatory. Never generate a replacement key here.
+      # Prefer an explicitly supplied long-lived keystore secret; otherwise restore
+      # the original V19.3 Actions cache. If neither matches, stop before building.
+      - name: Restore original V19.3 signing key
+        uses: actions/cache/restore@v4
         with:
           path: ~/.android/debug.keystore
           key: fantacorp-v19.3-debug-signing-v1
 
-      - name: Prepare persistent debug signing key
+      - name: Require exact V19.3 signing identity
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.FANTACORP_SIGNING_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.android"
-          if [ ! -s "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore "$HOME/.android/debug.keystore" \
-              -storepass android -keypass android \
-              -alias androiddebugkey \
-              -dname "CN=Android Debug,O=Android,C=US" \
-              -keyalg RSA -keysize 2048 -validity 10000
+          if [ -n "${SIGNING_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
           fi
-          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey
+          test -s "$HOME/.android/debug.keystore" || {
+            echo 'ERROR: Original V19.3 keystore is unavailable. Refusing to generate a new key.'
+            exit 1
+          }
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+          ACTUAL="$(keytool -exportcert -rfc -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey 2>/dev/null | openssl x509 -outform DER | sha256sum | awk '{print $1}')"
+          EXPECTED='db99fccfb61e96e7a98c60ddfef4b644a96e639d5e56e4d106f001a64a4b7551'
+          echo "Restored certificate SHA-256: $ACTUAL"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo 'ERROR: Signing key does not match the installed V19.3 APK. Build cancelled.'
+            exit 1
+          fi
+          echo 'V19.3 signing identity verified.'
 
       - name: Validate source identity, exports, diagnostics, and SQLite databases
         working-directory: source/FANTACORP_ANDROID_V19_4
@@ -184,6 +194,7 @@ jobs:
           "$AAPT" dump badging "$APK" | grep -F "application-label:'FANTACORP V19.4'"
           APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           "$APKSIGNER" verify --verbose --print-certs "$APK" | tee /tmp/v19-4-signature.txt
+          grep -F 'Signer #1 certificate SHA-256 digest: db99fccfb61e96e7a98c60ddfef4b644a96e639d5e56e4d106f001a64a4b7551' /tmp/v19-4-signature.txt
           mkdir -p release
           cp "$APK" release/FANTACORP-V19.4.apk
           cp /tmp/v19-4-signature.txt release/FANTACORP-V19.4-SIGNATURE.txt
