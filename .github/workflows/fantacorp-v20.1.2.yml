@@ -40,8 +40,10 @@ jobs:
           test -s "$ROOT/qa/test_v19_3_debt_doc_detail.js"
           test -s "$ROOT/qa/test_v19_3_export_inventory.js"
           test -s "$ROOT/CHANGELOG_V20_1_2.txt"
-          test -s "$ROOT/qa/test_v20_1_1_regression.js
-          node qa/test_v20_1_2_po_cart.js"
+          test -s "$ROOT/qa/test_v20_1_1_regression.js"
+          test -s "$ROOT/qa/test_v20_1_2_po_cart.js"
+          cd "$ROOT"
+          node qa/test_v20_1_2_po_cart.js
 
       - name: Set up Java 17
         uses: actions/setup-java@v5
