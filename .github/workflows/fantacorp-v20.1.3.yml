@@ -17,43 +17,76 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate and extract V20.1.3 source
+      - name: Validate and extract V20.1.3 source (diagnostic)
+        shell: bash
         run: |
-          set -euo pipefail
-          test -s FANTACORP-V20.1.3-SOURCE-FIXED.zip
-          unzip -t FANTACORP-V20.1.3-SOURCE-FIXED.zip
+          set -Eeuo pipefail
+          echo "[1/4] Locate source ZIP in checked-out repository"
+          SOURCE_ZIP="$(find . -maxdepth 5 -type f -name 'FANTACORP-V20.1.3-SOURCE-FIXED.zip' -print -quit)"
+          if [ -z "$SOURCE_ZIP" ]; then
+            echo "ERROR: FANTACORP-V20.1.3-SOURCE-FIXED.zip was not found after checkout."
+            echo "Repository files (first 120):"
+            find . -maxdepth 4 -type f -print | sort | head -120
+            exit 1
+          fi
+          echo "Found source ZIP: $SOURCE_ZIP"
+          test -s "$SOURCE_ZIP" || { echo "ERROR: source ZIP exists but is empty."; exit 1; }
+
+          echo "[2/4] Validate ZIP archive"
+          unzip -t "$SOURCE_ZIP" || { echo "ERROR: ZIP integrity check failed: $SOURCE_ZIP"; exit 1; }
+
+          echo "[3/4] Extract source and validate required files"
           mkdir -p source
-          unzip -q FANTACORP-V20.1.3-SOURCE-FIXED.zip -d source
+          unzip -q "$SOURCE_ZIP" -d source
           ROOT='source/FANTACORP_ANDROID_V20_1_3'
-          test -f "$ROOT/settings.gradle"
-          test -f "$ROOT/app/build.gradle"
-          test -f "$ROOT/app/src/main/AndroidManifest.xml"
-          test -f "$ROOT/app/src/main/assets/index.html"
-          test -s "$ROOT/database/fantacorp.db"
-          test -s "$ROOT/app/src/main/assets/fantacorp.db"
-          test -s "$ROOT/qa/test_v17_early_auth.js"
-          test -s "$ROOT/qa/test_v18_groupof.js"
-          test -s "$ROOT/qa/test_v19_numeric_helper.js"
-          test -s "$ROOT/qa/test_v19_dataset_error_helpers.js"
-          test -s "$ROOT/qa/test_v19_2_export_helpers.js"
-          test -s "$ROOT/qa/test_v19_3_reorder_dual_export.js"
-          test -s "$ROOT/qa/test_v19_3_debt_doc_detail.js"
-          test -s "$ROOT/qa/test_v19_3_export_inventory.js"
-          test -s "$ROOT/CHANGELOG_V20_1_3.txt"
-          test -s "$ROOT/QA_V20_1_3_AUDIT.txt"
-          test -s "$ROOT/USER_SYNC_DESIGN_ONLY.txt"
-          test -s "$ROOT/qa/test_v20_1_1_regression.js"
-          test -s "$ROOT/qa/test_v20_1_2_po_cart.js"
-          test -s "$ROOT/qa/test_v20_1_3_stock_rules.js"
-          test -s "$ROOT/qa/test_v20_1_3_sync_detail.js"
-          test -s "$ROOT/qa/test_v20_1_3_report_totals.js"
-          test -s "$ROOT/qa/test_v20_1_3_incremental_merge.js"
+          REQUIRED=(
+            settings.gradle
+            app/build.gradle
+            app/src/main/AndroidManifest.xml
+            app/src/main/assets/index.html
+            database/fantacorp.db
+            app/src/main/assets/fantacorp.db
+            qa/test_v17_early_auth.js
+            qa/test_v18_groupof.js
+            qa/test_v19_numeric_helper.js
+            qa/test_v19_dataset_error_helpers.js
+            qa/test_v19_2_export_helpers.js
+            qa/test_v19_3_reorder_dual_export.js
+            qa/test_v19_3_debt_doc_detail.js
+            qa/test_v19_3_export_inventory.js
+            CHANGELOG_V20_1_3.txt
+            QA_V20_1_3_AUDIT.txt
+            USER_SYNC_DESIGN_ONLY.txt
+            qa/test_v20_1_1_regression.js
+            qa/test_v20_1_2_po_cart.js
+            qa/test_v20_1_3_stock_rules.js
+            qa/test_v20_1_3_sync_detail.js
+            qa/test_v20_1_3_report_totals.js
+            qa/test_v20_1_3_incremental_merge.js
+          )
+          for rel in "${REQUIRED[@]}"; do
+            if [ ! -s "$ROOT/$rel" ]; then
+              echo "ERROR: required source file missing or empty: $ROOT/$rel"
+              echo "Extracted root contents:"
+              find source -maxdepth 4 -type f -print | sort | head -160
+              exit 1
+            fi
+            echo "PASS: $rel"
+          done
+
+          echo "[4/4] Run V20.1.3 regression tests"
           cd "$ROOT"
-          node qa/test_v20_1_2_po_cart.js
-          node qa/test_v20_1_3_stock_rules.js
-          node qa/test_v20_1_3_sync_detail.js
-          node qa/test_v20_1_3_report_totals.js
-          node qa/test_v20_1_3_incremental_merge.js
+          node --version
+          for qa in \
+            qa/test_v20_1_2_po_cart.js \
+            qa/test_v20_1_3_stock_rules.js \
+            qa/test_v20_1_3_sync_detail.js \
+            qa/test_v20_1_3_report_totals.js \
+            qa/test_v20_1_3_incremental_merge.js; do
+            echo "RUN: $qa"
+            node "$qa" || { echo "ERROR: QA test failed: $qa"; exit 1; }
+          done
+          echo "PASS: source extraction and all V20.1.3 QA tests completed."
 
       - name: Set up Java 17
         uses: actions/setup-java@v5
